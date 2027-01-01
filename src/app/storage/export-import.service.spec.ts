@@ -94,6 +94,8 @@ describe('ExportImportService', () => {
     if (zone.type === 'zone') {
       expect(zone.polygon?.length).toBeGreaterThanOrEqual(3);
       expect(zone.brushStamps).toBeUndefined();
+      expect(zone.residential).toEqual({ demandMode: 'density', morphology: 'auto' });
+      expect(zone.density).toBe(0.5);
     }
 
     expect(imported.generatedMap).toEqual(emptyGeneratedMap());
@@ -150,6 +152,123 @@ describe('ExportImportService', () => {
     );
   });
 
+  it('adds stable residential defaults to a v2 polygon without discarding its saved map', async () => {
+    const legacy = {
+      ...baseProject(),
+      version: 2,
+      generationSeed: undefined,
+      sketchObjects: [residentialZone()],
+      generatedMap: {
+        ...emptyGeneratedMap(),
+        objects: [{ id: 'tree', type: 'generated-tree', position: { x: 10, y: 10 } }],
+      },
+    };
+    const first = await importValue(legacy);
+    const second = await importValue(legacy);
+
+    expect(first.version).toBe(3);
+    expect(first.sketchObjects[0]).toMatchObject({
+      density: 0.5,
+      residential: { demandMode: 'density', morphology: 'auto' },
+    });
+    expect(first.generatedMap).toEqual(legacy.generatedMap);
+    expect(first.generationSeed).toEqual(second.generationSeed);
+    expect(Number.isInteger(first.generationSeed)).toBe(true);
+    expect(first.migrationNotice).toBeUndefined();
+  });
+
+  it('preserves an unchanged v3 inhabitants-driven city and its saved visual output', async () => {
+    const project: MapProject = {
+      ...baseProject(),
+      generationSeed: 42,
+      sketchObjects: [
+        {
+          ...residentialZone(),
+          residential: { demandMode: 'inhabitants', populationTarget: 0, morphology: 'city' },
+        },
+        baseProject().sketchObjects[0],
+      ],
+      generatedMap: {
+        ...emptyGeneratedMap(),
+        objects: [{ id: 'saved-tree', type: 'generated-tree', position: { x: 700, y: 300 } }],
+      },
+    };
+    const imported = await importValue(project);
+    expect(imported).toEqual(project);
+  });
+
+  it('round-trips an inhabitants-driven city and its seed during geometry normalization', async () => {
+    const project = {
+      ...baseProject(),
+      generationSeed: 12345,
+      sketchObjects: [
+        {
+          ...residentialZone(),
+          polygon: [
+            { x: -10, y: 10 },
+            { x: 200, y: 10 },
+            { x: 200, y: 200 },
+            { x: -10, y: 200 },
+          ],
+          residential: { demandMode: 'inhabitants', populationTarget: 220, morphology: 'city' },
+        },
+      ],
+    };
+    const imported = await importValue(project);
+
+    expect(imported.generationSeed).toBe(12345);
+    expect(imported.sketchObjects[0]).toMatchObject({
+      residential: { demandMode: 'inhabitants', populationTarget: 220, morphology: 'city' },
+    });
+    expect(imported.migrationNotice).toContain('normalizada');
+    const second = await importValue(imported);
+    expect(second.sketchObjects).toEqual(imported.sketchObjects);
+    expect(second.generationSeed).toBe(12345);
+  });
+
+  it.each([-1, 1.5, null, '100'])('rejects invalid population target %s', async (target) => {
+    await expect(
+      importValue({
+        ...baseProject(),
+        sketchObjects: [
+          {
+            ...residentialZone(),
+            residential: {
+              demandMode: 'inhabitants',
+              populationTarget: target,
+              morphology: 'auto',
+            },
+          },
+        ],
+      }),
+    ).rejects.toThrow();
+  });
+
+  it.each([
+    { demandMode: 'inhabitants', morphology: 'auto' },
+    { demandMode: 'unknown', morphology: 'auto' },
+    { demandMode: 'density', morphology: 'unknown' },
+    { demandMode: 'density', morphology: 'auto', populationTarget: -10 },
+  ])('rejects invalid residential settings %j', async (residential) => {
+    await expect(
+      importValue({ ...baseProject(), sketchObjects: [{ ...residentialZone(), residential }] }),
+    ).rejects.toThrow();
+  });
+
+  it.each([-0.1, 1.1, null])('rejects unsupported density %s', async (density) => {
+    await expect(
+      importValue({ ...baseProject(), sketchObjects: [{ ...residentialZone(), density }] }),
+    ).rejects.toThrow();
+  });
+
+  it.each([0, 4, 2.5])('rejects unsupported project version %s', async (version) => {
+    await expect(importValue({ ...baseProject(), version })).rejects.toThrow();
+  });
+
+  it.each([-1, 0.5, null])('rejects an invalid generation seed %s', async (generationSeed) => {
+    await expect(importValue({ ...baseProject(), generationSeed })).rejects.toThrow();
+  });
+
   function importValue(value: unknown): Promise<MapProject> {
     return service.importProject(
       new File([JSON.stringify(value)], 'project.json', { type: 'application/json' }),
@@ -162,6 +281,7 @@ function baseProject(): MapProject {
     id: 'project-1',
     name: 'Test Project',
     version: MAP_PROJECT_VERSION,
+    generationSeed: 8675309,
     width: 800,
     height: 600,
     sketchObjects: [
@@ -178,5 +298,20 @@ function baseProject(): MapProject {
     generatedMap: emptyGeneratedMap(),
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+function residentialZone() {
+  return {
+    id: 'residential',
+    type: 'zone' as const,
+    zoneType: 'village' as const,
+    polygon: [
+      { x: 10, y: 10 },
+      { x: 200, y: 10 },
+      { x: 200, y: 200 },
+      { x: 10, y: 200 },
+    ],
+    density: 0.5,
   };
 }

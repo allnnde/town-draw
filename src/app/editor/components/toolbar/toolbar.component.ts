@@ -1,6 +1,7 @@
 import { Component, inject } from '@angular/core';
 import { EditorStateService } from '../../services/editor-state.service';
 import { EditorTool } from '../../../map-model/editor-tool.model';
+import { RoadType } from '../../../map-model/sketch-object.model';
 
 interface ToolButton {
   id: EditorTool;
@@ -28,5 +29,11 @@ export class ToolbarComponent {
 
   setTool(tool: EditorTool): void {
     this.state.setActiveTool(tool);
+  }
+
+  setRoadType(value: string): void {
+    if (value === 'main' || value === 'secondary' || value === 'path') {
+      this.state.setRoadDrawingType(value as RoadType);
+    }
   }
 }

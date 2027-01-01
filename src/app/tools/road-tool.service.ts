@@ -10,9 +10,11 @@ export class RoadToolService {
   private readonly state = inject(EditorStateService);
   private points: Point[] = [];
   private drawingPointerId: number | null = null;
+  private roadType: RoadSketch['roadType'] = 'main';
 
   onPointerDown(event: ToolPointerEvent): void {
     this.drawingPointerId = event.pointerId;
+    this.roadType = this.state.roadDrawingType();
     this.points = [clonePoint(event.position)];
     this.updateDraft();
   }
@@ -39,7 +41,7 @@ export class RoadToolService {
         id: createId('road'),
         type: 'road',
         points: this.points.map(clonePoint),
-        roadType: 'secondary',
+        roadType: this.roadType,
       };
 
       this.state.addSketchObject(road);
@@ -72,7 +74,7 @@ export class RoadToolService {
       id: 'draft-road',
       type: 'road',
       points: this.points.map(clonePoint),
-      roadType: 'secondary',
+      roadType: this.roadType,
     });
   }
 }

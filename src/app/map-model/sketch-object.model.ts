@@ -3,6 +3,14 @@ import { Point } from './point.model';
 export type RoadType = 'main' | 'secondary' | 'path';
 export type ZoneType = 'village' | 'market' | 'forest' | 'industrial';
 export type MarkerType = 'bridge' | 'gate' | 'tower' | 'poi';
+export type ResidentialDemandMode = 'density' | 'inhabitants';
+export type SettlementMorphology = 'auto' | 'village' | 'city';
+
+export interface ResidentialSettings {
+  demandMode: ResidentialDemandMode;
+  populationTarget?: number;
+  morphology: SettlementMorphology;
+}
 
 export type SketchObject = RiverSketch | RoadSketch | ZoneSketch | MarkerSketch;
 
@@ -27,6 +35,7 @@ export interface ZoneSketch {
   polygon?: Point[];
   brushStamps?: ZoneBrushStamp[];
   density: number;
+  residential?: ResidentialSettings;
 }
 
 export interface ZoneBrushStamp {

@@ -12,4 +12,16 @@
       {{ tool.label }}
     </button>
   }
+  @if (state.activeTool() === 'road') {
+    <label for="drawing-road-type">Nueva carretera</label>
+    <select
+      id="drawing-road-type"
+      [value]="state.roadDrawingType()"
+      (change)="setRoadType($any($event.target).value)"
+    >
+      <option value="main">Principal</option>
+      <option value="secondary">Secundaria</option>
+      <option value="path">Sendero</option>
+    </select>
+  }
 </nav>

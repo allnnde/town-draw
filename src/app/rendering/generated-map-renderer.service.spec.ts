@@ -96,8 +96,8 @@ describe('GeneratedMapRendererService', () => {
     );
 
     expect(layer.children).toHaveLength(3);
-    expect(layer.children[0].lines.at(-1)).toEqual({ x: 100, y: 0 });
-    expect(layer.children[1].moves[0]).toEqual({ x: 100, y: 0 });
+    expect(layer.children[0].moves[0]).toEqual({ x: 100, y: 0 });
+    expect(layer.children[1].lines.at(-1)).toEqual({ x: 100, y: 0 });
     expect(layer.children[2].polyCalls).toBe(1);
   });
 });

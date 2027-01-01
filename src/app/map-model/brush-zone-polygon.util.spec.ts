@@ -6,6 +6,16 @@ import {
 import { ZoneBrushStamp } from './sketch-object.model';
 
 describe('deriveZonePolygonFromBrushStamps', () => {
+  it('closes the outline when fractional grid vertices land on rounding ties', () => {
+    const stamps: ZoneBrushStamp[] = [];
+    for (let x = 540; x >= 200; x -= 30) stamps.push({ position: { x, y: 150 }, radius: 56 });
+    for (let y = 180; y <= 490; y += 30) stamps.push({ position: { x: 200, y }, radius: 56 });
+    const polygon = deriveZonePolygonFromBrushStamps(stamps);
+    expect(polygon.length).toBeGreaterThanOrEqual(3);
+    expect(isPointInsidePolygon({ x: 500, y: 150 }, polygon)).toBe(true);
+    expect(isPointInsidePolygon({ x: 200, y: 450 }, polygon)).toBe(true);
+    expect(isPointInsidePolygon({ x: 400, y: 350 }, polygon)).toBe(false);
+  });
   it('derives polygon coverage for a simple brush stamp', () => {
     const polygon = deriveZonePolygonFromBrushStamps([{ position: { x: 50, y: 50 }, radius: 24 }]);
 

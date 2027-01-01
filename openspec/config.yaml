@@ -1,20 +1,34 @@
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
+context: |
+  El flujo operativo y el cierre pertenecen a task-delivery; riesgo, roles y gates
+  a change-impact-map. Reutilizar esos owners sin copiar sus procedimientos.
+  TownDraw es una aplicación Angular 21 standalone con TypeScript estricto,
+  Signals, PixiJS 8, Tailwind 4 vía PostCSS y npm. Es un editor semántico local:
+  herramientas generan objetos editables; sketchObjects y generatedObjects
+  permanecen separados y la generación no modifica el boceto.
+  UI/estado/lifecycle en src/app/editor, modelos en src/app/map-model,
+  interacción en src/app/tools, generación en src/app/generation,
+  dibujo en src/app/rendering e import/export JSON local en src/app/storage.
+  Importar usa EditorStateService.replaceProject; conservar MapProject y la
+  compatibilidad con proyectos existentes salvo cambio expresamente autorizado.
+  La solicitud del usuario y sus correcciones prevalecen. AGENTS.md posee policy;
+  change-impact-map decide una vez riesgo, roles, gates y omisiones.
+  OpenSpec cubre todo cambio de código del producto, independientemente del riesgo.
+  Reglas, documentación y gobernanza se corrigen directamente en sus owners;
+  los specs históricos no introducen autorización ni gates paralelos.
+  La rama de integración es main. No asumir contratos de e-learning ni editar
+  otros checkouts. Git, publicación y lifecycle OpenSpec pertenecen al principal.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+rules:
+  proposal:
+    - State scope, non-goals, affected repositories, and acceptance criteria.
+    - Separate user-authorized decisions from proposals that still require a material decision.
+  design:
+    - Record material decisions, authorization and evidence, alternatives, and trade-offs.
+    - Reuse equivalent contracts and data shapes unless an authorized functional difference requires a change.
+    - Preserve sketch/generated separation and existing local JSON compatibility unless explicitly authorized otherwise.
+  tasks:
+    - Refer to change-impact-map for risk, roles and validations; do not duplicate its routing matrix.
+    - A specification, test or review does not authorize additional behavior or structure.
+    - Mark implementation tasks complete only after their applicable validation succeeds; reuse evidence with unchanged relevant inputs.

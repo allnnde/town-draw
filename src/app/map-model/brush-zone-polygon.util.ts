@@ -127,8 +127,9 @@ function getBoundaryEdges(
 
       const x0 = minX + column * cellSize;
       const y0 = minY + row * cellSize;
-      const x1 = x0 + cellSize;
-      const y1 = y0 + cellSize;
+      // Adjacent cells must compute their shared vertex identically, including rounding ties.
+      const x1 = minX + (column + 1) * cellSize;
+      const y1 = minY + (row + 1) * cellSize;
 
       if (!isCellFilled(filled, column, row - 1)) {
         edges.push({ start: { x: x0, y: y0 }, end: { x: x1, y: y0 } });
