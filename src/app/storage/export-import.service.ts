@@ -12,6 +12,7 @@ import { RoadBridge, RoadEdge, RoadNetwork, RoadNode } from '../map-model/road-n
 import { SketchObject, ZoneSketch } from '../map-model/sketch-object.model';
 import { deriveZonePolygonFromBrushStamps } from '../map-model/brush-zone-polygon.util';
 import { RoadNetworkValidator } from '../generation/road-network/road-network-validator';
+import { hashString } from '../generation/road-network/road-geometry';
 
 @Injectable({ providedIn: 'root' })
 export class ExportImportService {
@@ -32,7 +33,9 @@ export class ExportImportService {
     const parsed = JSON.parse(contents) as unknown;
 
     if (!this.isProjectShell(parsed)) {
-      throw new Error('El archivo no tiene el formato de proyecto TownDraw esperado.');
+      throw new Error(
+        'El archivo no tiene el formato de proyecto TownDraw esperado. Revisa la versión, las densidades y los objetivos de habitantes.',
+      );
     }
 
     const normalized = parsed.sketchObjects.map((object) =>
@@ -52,6 +55,7 @@ export class ExportImportService {
       version: MAP_PROJECT_VERSION,
       width: parsed.width,
       height: parsed.height,
+      generationSeed: parsed.generationSeed ?? hashString(parsed.id),
       sketchObjects: normalized.map((result) => result.object),
       generatedMap: mustRegenerate ? emptyGeneratedMap() : generatedResult.map,
       createdAt: parsed.createdAt,
@@ -118,13 +122,19 @@ export class ExportImportService {
     return (
       typeof value['id'] === 'string' &&
       typeof value['name'] === 'string' &&
-      typeof value['version'] === 'number' &&
+      (value['version'] === 1 ||
+        value['version'] === 2 ||
+        value['version'] === MAP_PROJECT_VERSION) &&
       typeof value['width'] === 'number' &&
+      Number.isFinite(value['width']) &&
       value['width'] > 0 &&
       typeof value['height'] === 'number' &&
+      Number.isFinite(value['height']) &&
       value['height'] > 0 &&
       Array.isArray(sketchObjects) &&
       sketchObjects.every((object) => this.isSketchObject(object)) &&
+      (value['generationSeed'] === undefined ||
+        this.isNonNegativeInteger(value['generationSeed'])) &&
       typeof value['createdAt'] === 'string' &&
       typeof value['updatedAt'] === 'string'
     );
@@ -161,7 +171,11 @@ export class ExportImportService {
             value['zoneType'] === 'market' ||
             value['zoneType'] === 'forest' ||
             value['zoneType'] === 'industrial') &&
-          typeof value['density'] === 'number'
+          typeof value['density'] === 'number' &&
+          Number.isFinite(value['density']) &&
+          value['density'] >= 0 &&
+          value['density'] <= 1 &&
+          this.hasValidResidentialSettings(value)
         );
       case 'marker':
         return (
@@ -331,6 +345,13 @@ export class ExportImportService {
         zoneType: zone.zoneType,
         polygon,
         density: zone.density,
+        ...(zone.zoneType === 'village'
+          ? {
+              residential: zone.residential
+                ? { ...zone.residential }
+                : { demandMode: 'density' as const, morphology: 'auto' as const },
+            }
+          : {}),
       },
       changed,
     };
@@ -362,6 +383,32 @@ export class ExportImportService {
     return hasPolygon || hasBrushStamps;
   }
 
+  private hasValidResidentialSettings(value: Record<string, unknown>): boolean {
+    const settings = value['residential'];
+
+    if (settings === undefined) {
+      return true;
+    }
+
+    if (value['zoneType'] !== 'village' || !this.isRecord(settings)) {
+      return false;
+    }
+
+    const target = settings['populationTarget'];
+    return (
+      (settings['demandMode'] === 'density' || settings['demandMode'] === 'inhabitants') &&
+      (settings['morphology'] === 'auto' ||
+        settings['morphology'] === 'village' ||
+        settings['morphology'] === 'city') &&
+      (target === undefined || this.isNonNegativeInteger(target)) &&
+      (settings['demandMode'] !== 'inhabitants' || this.isNonNegativeInteger(target))
+    );
+  }
+
+  private isNonNegativeInteger(value: unknown): value is number {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  }
+
   private hasValidGeneratedVariation(value: Record<string, unknown>): boolean {
     return (
       (value['rotation'] === undefined || typeof value['rotation'] === 'number') &&
@@ -383,6 +430,7 @@ interface ProjectShell {
   sketchObjects: SketchObject[];
   generatedMap?: unknown;
   generatedObjects?: unknown;
+  generationSeed?: number;
   createdAt: string;
   updatedAt: string;
 }

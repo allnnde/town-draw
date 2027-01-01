@@ -134,7 +134,11 @@ export class RoadNetworkValidator {
     }
   }
 
-  areEdgesConnected(network: RoadNetwork, edgeIds: readonly string[]): boolean {
+  areEdgesConnected(
+    network: RoadNetwork,
+    edgeIds: readonly string[],
+    throughSharedRoads = false,
+  ): boolean {
     if (edgeIds.length <= 1) {
       return true;
     }
@@ -142,7 +146,7 @@ export class RoadNetworkValidator {
     const selected = network.edges.filter((edge) => edgeIds.includes(edge.id));
     const byNode = new Map<string, RoadEdge[]>();
 
-    for (const edge of selected) {
+    for (const edge of throughSharedRoads ? network.edges : selected) {
       byNode.set(edge.fromNodeId, [...(byNode.get(edge.fromNodeId) ?? []), edge]);
       byNode.set(edge.toNodeId, [...(byNode.get(edge.toNodeId) ?? []), edge]);
     }
@@ -167,7 +171,7 @@ export class RoadNetworkValidator {
       }
     }
 
-    return visited.size === selected.length;
+    return selected.every((edge) => visited.has(edge.id));
   }
 
   private validateCrossings(network: RoadNetwork): RoadNetworkViolation[] {
@@ -236,7 +240,7 @@ export class RoadNetworkValidator {
         .filter((edge) => edge.districtId === districtId)
         .map((edge) => edge.id);
 
-      if (!this.areEdgesConnected(network, edgeIds)) {
+      if (!this.areEdgesConnected(network, edgeIds, true)) {
         violations.push({
           code: 'disconnected-district',
           message: `District ${districtId} has disconnected road edges`,

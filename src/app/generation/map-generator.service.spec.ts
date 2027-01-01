@@ -5,11 +5,13 @@ import { ROAD_NETWORK_REGRESSION_SKETCHES } from './fixtures/road-network-regres
 import { UNTITLED_TOWN_MAP_REGRESSION_SKETCH } from './fixtures/untitled-town-map-regression.fixture';
 
 describe('MapGeneratorService', () => {
-  const service = new MapGeneratorService();
+  const generate = (sketchObjects: readonly SketchObject[]) =>
+    new MapGeneratorService().generate({ sketchObjects, width: 1800, height: 1400, seed: 17 })
+      .generatedMap;
   const validator = new RoadNetworkValidator();
 
   it('normalizes crossing road sketches into one explicit four-way junction', () => {
-    const generated = service.generate([
+    const generated = generate([
       road('horizontal', [
         { x: 40, y: 180 },
         { x: 360, y: 180 },
@@ -33,7 +35,7 @@ describe('MapGeneratorService', () => {
   });
 
   it('snaps a road endpoint to an existing edge but does not connect a close miss', () => {
-    const snapped = service.generate([
+    const snapped = generate([
       road('base', [
         { x: 20, y: 120 },
         { x: 360, y: 120 },
@@ -53,7 +55,7 @@ describe('MapGeneratorService', () => {
       ).length,
     ).toBe(3);
 
-    const missed = service.generate([
+    const missed = generate([
       road('base', [
         { x: 20, y: 120 },
         { x: 170, y: 120 },
@@ -78,7 +80,7 @@ describe('MapGeneratorService', () => {
 
   it('generates a connected district graph and places buildings from its frontage', () => {
     const zone = polygonZone('village-large', 'village', 100, 100, 520, 430, 0.9);
-    const generated = service.generate([zone]);
+    const generated = generate([zone]);
     const districtEdges = generated.roadNetwork.edges.filter(
       (edge) => edge.source.kind === 'district' && edge.source.id === zone.id,
     );
@@ -99,9 +101,7 @@ describe('MapGeneratorService', () => {
     ['market', 'aisle'],
     ['industrial', 'service-road'],
   ] as const)('preserves %s circulation semantics in the shared graph', (zoneType, roadClass) => {
-    const generated = service.generate([
-      polygonZone(`${zoneType}-zone`, zoneType, 80, 80, 480, 400, 0.9),
-    ]);
+    const generated = generate([polygonZone(`${zoneType}-zone`, zoneType, 80, 80, 480, 400, 0.9)]);
     const edges = generated.roadNetwork.edges.filter((edge) => edge.roadClass === roadClass);
 
     expect(edges.length).toBeGreaterThan(0);
@@ -114,7 +114,7 @@ describe('MapGeneratorService', () => {
   });
 
   it('connects a reachable district through a portal that is shared with the sketch road', () => {
-    const generated = service.generate([
+    const generated = generate([
       road(
         'main-road',
         [
@@ -135,8 +135,8 @@ describe('MapGeneratorService', () => {
     expect(incident.some((edge) => edge.source.kind === 'district')).toBe(true);
   });
 
-  it('does not force district access across blocked water', () => {
-    const generated = service.generate([
+  it('connects a district across water only through an accepted bridge', () => {
+    const generated = generate([
       road(
         'main-road',
         [
@@ -157,12 +157,14 @@ describe('MapGeneratorService', () => {
       polygonZone('village', 'village', 120, 160, 480, 430, 0.8),
     ]);
 
-    expect(generated.roadNetwork.nodes.some((node) => node.kind === 'portal')).toBe(false);
+    expect(
+      generated.roadNetwork.edges.flatMap((edge) => edge.bridges ?? []).length,
+    ).toBeGreaterThan(0);
     expect(validator.validate(generated.roadNetwork, generated.objects)).toEqual([]);
   });
 
   it('records bridges for roads drawn after water', () => {
-    const generated = service.generate([
+    const generated = generate([
       {
         id: 'river',
         type: 'river',
@@ -181,8 +183,8 @@ describe('MapGeneratorService', () => {
     expect(generated.roadNetwork.edges.flatMap((edge) => edge.bridges ?? [])).toHaveLength(1);
   });
 
-  it('cuts roads when water is drawn later instead of inventing a bridge', () => {
-    const generated = service.generate([
+  it('resolves the same bridge when water is drawn later', () => {
+    const generated = generate([
       road('road', [
         { x: 40, y: 160 },
         { x: 360, y: 160 },
@@ -199,11 +201,7 @@ describe('MapGeneratorService', () => {
     ]);
     const roadEdges = generated.roadNetwork.edges.filter((edge) => edge.source.id === 'road');
 
-    expect(roadEdges.length).toBe(2);
-    expect(roadEdges.flatMap((edge) => edge.bridges ?? [])).toEqual([]);
-    expect(
-      roadEdges.every((edge) => edge.points.every((point) => Math.abs(point.x - 200) > 13)),
-    ).toBe(true);
+    expect(roadEdges.flatMap((edge) => edge.bridges ?? [])).toHaveLength(1);
   });
 
   it('keeps generation deterministic and does not mutate semantic sketches', () => {
@@ -215,8 +213,8 @@ describe('MapGeneratorService', () => {
       polygonZone('village', 'village', 100, 120, 500, 430, 0.8),
     ];
     const before = structuredClone(sketches);
-    const first = service.generate(sketches);
-    const second = service.generate(sketches);
+    const first = generate(sketches);
+    const second = generate(sketches);
 
     expect(second).toEqual(first);
     expect(sketches).toEqual(before);
@@ -232,18 +230,18 @@ describe('MapGeneratorService', () => {
       })),
     };
 
-    expect(service.generate([withStamps])).toEqual(service.generate([zone]));
+    expect(generate([withStamps])).toEqual(generate([zone]));
   });
 
   it('keeps the reported exported-map regression fixture topologically valid', () => {
-    const generated = service.generate(UNTITLED_TOWN_MAP_REGRESSION_SKETCH);
+    const generated = generate(UNTITLED_TOWN_MAP_REGRESSION_SKETCH);
 
     expect(generated.roadNetwork.edges.length).toBeGreaterThan(0);
     expect(validator.validate(generated.roadNetwork, generated.objects)).toEqual([]);
   });
 
   it('generates forest objects without requiring road frontage', () => {
-    const generated = service.generate([polygonZone('forest', 'forest', 80, 80, 430, 360, 0.9)]);
+    const generated = generate([polygonZone('forest', 'forest', 80, 80, 430, 360, 0.9)]);
 
     expect(
       generated.objects.filter((object) => object.type === 'generated-tree').length,
@@ -252,10 +250,10 @@ describe('MapGeneratorService', () => {
   });
 
   it('keeps all named road-system regression fixtures topologically explicit', () => {
-    const disconnected = service.generate(ROAD_NETWORK_REGRESSION_SKETCHES.disconnectedStreets);
-    const crossing = service.generate(ROAD_NETWORK_REGRESSION_SKETCHES.accidentalCrossing);
-    const proximity = service.generate(ROAD_NETWORK_REGRESSION_SKETCHES.falseProximityConnection);
-    const blocked = service.generate(ROAD_NETWORK_REGRESSION_SKETCHES.blockedRoadAccess);
+    const disconnected = generate(ROAD_NETWORK_REGRESSION_SKETCHES.disconnectedStreets);
+    const crossing = generate(ROAD_NETWORK_REGRESSION_SKETCHES.accidentalCrossing);
+    const proximity = generate(ROAD_NETWORK_REGRESSION_SKETCHES.falseProximityConnection);
+    const blocked = generate(ROAD_NETWORK_REGRESSION_SKETCHES.blockedRoadAccess);
 
     expect(
       validator.areEdgesConnected(
@@ -270,7 +268,7 @@ describe('MapGeneratorService', () => {
         proximity.roadNetwork.edges.map((edge) => edge.id),
       ),
     ).toBe(false);
-    expect(blocked.roadNetwork.nodes.some((node) => node.kind === 'portal')).toBe(false);
+    expect(validator.validate(blocked.roadNetwork, blocked.objects)).toEqual([]);
   });
 
   it('assembles adjacent districts against a shared main road without cross-district leakage', () => {
@@ -286,8 +284,8 @@ describe('MapGeneratorService', () => {
       polygonZone('village-a', 'village', 80, 120, 350, 390, 0.8),
       polygonZone('market-b', 'market', 410, 120, 700, 390, 0.8),
     ];
-    const first = service.generate(sketches);
-    const second = service.generate(sketches);
+    const first = generate(sketches);
+    const second = generate(sketches);
     const districtSources = new Set(
       first.roadNetwork.edges
         .filter((edge) => edge.source.kind === 'district')
@@ -301,7 +299,7 @@ describe('MapGeneratorService', () => {
   });
 
   it('does not leave a false portal when an overlapping district access candidate is rejected', () => {
-    const generated = service.generate([
+    const generated = generate([
       road(
         'shared-main',
         [
@@ -356,7 +354,7 @@ describe('MapGeneratorService', () => {
       ],
     ],
   ] as const)('degrades the %s stress polygon without invalid fallback roads', (_name, polygon) => {
-    const generated = service.generate([
+    const generated = generate([
       {
         id: `stress-${_name}`,
         type: 'zone',

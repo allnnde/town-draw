@@ -21,11 +21,13 @@ export class EditorPageComponent {
   importError = '';
   generationError = '';
   importNotice = '';
+  seedError = '';
 
   generateMap(): void {
     try {
-      const generatedMap = this.generator.generate(this.state.sketchObjects());
-      this.state.setGeneratedMap(generatedMap);
+      const result = this.generator.generate(this.state.generationInput());
+      this.state.setGenerationResult(result);
+      this.importNotice = '';
       this.generationError = '';
     } catch (error) {
       this.generationError =
@@ -35,6 +37,13 @@ export class EditorPageComponent {
 
   exportJson(): void {
     this.exportImport.exportProject(this.state.exportProject());
+  }
+
+  changeSeed(value: string): void {
+    const seed = value.trim() === '' ? Number.NaN : Number(value);
+    this.seedError = this.state.setGenerationSeed(seed)
+      ? ''
+      : 'Introduce una semilla entera igual o mayor que cero.';
   }
 
   async importJson(event: Event): Promise<void> {
@@ -50,6 +59,7 @@ export class EditorPageComponent {
       this.state.replaceProject(project);
       this.importError = '';
       this.importNotice = project.migrationNotice ?? '';
+      this.seedError = '';
     } catch (error) {
       this.importError = error instanceof Error ? error.message : 'No se pudo importar el JSON.';
     } finally {
@@ -62,5 +72,6 @@ export class EditorPageComponent {
     this.importError = '';
     this.importNotice = '';
     this.generationError = '';
+    this.seedError = '';
   }
 }

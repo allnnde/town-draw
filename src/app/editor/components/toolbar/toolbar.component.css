@@ -34,3 +34,18 @@
   background: #3d2b1b;
   color: #fff6e6;
 }
+
+label {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+select {
+  min-width: 0;
+  padding: 0.6rem;
+  border: 1px solid #bda78c;
+  border-radius: 0.5rem;
+  background: #fffaf0;
+  color: #3b2b1a;
+  font: inherit;
+}

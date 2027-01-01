@@ -10,24 +10,33 @@ type GraphicsConstructor = new () => Graphics;
 @Injectable({ providedIn: 'root' })
 export class GeneratedMapRendererService {
   render(layer: Container, graphicsConstructor: GraphicsConstructor, map: GeneratedMap): void {
-    layer.removeChildren();
+    for (const child of layer.removeChildren() ?? []) child.destroy();
     const rivers = map.objects.filter((object) => object.type === 'generated-river');
-    const structures = map.objects.filter((object) => object.type !== 'generated-river');
+    const structures = map.objects
+      .filter((object) => object.type !== 'generated-river')
+      .sort((a, b) => Number(a.type === 'generated-tree') - Number(b.type === 'generated-tree'));
 
     for (const object of rivers) {
       layer.addChild(this.createObjectGraphic(graphicsConstructor, object));
     }
 
-    for (const edge of map.roadNetwork.edges) {
+    const priority = { path: 0, aisle: 1, 'service-road': 1, street: 2, secondary: 3, main: 4 };
+    for (const edge of [...map.roadNetwork.edges].sort(
+      (a, b) => priority[a.roadClass] - priority[b.roadClass],
+    )) {
       layer.addChild(this.createRoadEdgeGraphic(graphicsConstructor, edge));
     }
 
+    const bridges = new Map(
+      map.roadNetwork.edges
+        .flatMap((edge) => edge.bridges ?? [])
+        .map((bridge) => [`${bridge.riverId}:${bridge.position.x}:${bridge.position.y}`, bridge]),
+    );
+    for (const bridge of bridges.values()) {
+      layer.addChild(this.createBridgeGraphic(graphicsConstructor, bridge));
+    }
     for (const object of structures) {
       layer.addChild(this.createObjectGraphic(graphicsConstructor, object));
-    }
-
-    for (const bridge of map.roadNetwork.edges.flatMap((edge) => edge.bridges ?? [])) {
-      layer.addChild(this.createBridgeGraphic(graphicsConstructor, bridge));
     }
   }
 
@@ -101,7 +110,7 @@ export class GeneratedMapRendererService {
       edge.points,
       edge.width,
       colors[edge.roadClass],
-      0.84,
+      1,
     );
   }
 

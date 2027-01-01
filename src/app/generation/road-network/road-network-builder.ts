@@ -16,6 +16,8 @@ import {
   roundPoint,
   segmentIntersection,
   segmentsCollinearOverlap,
+  SpatialSegmentIndex,
+  sampleSegment,
 } from './road-geometry';
 
 export interface AddRoadEdgeInput {
@@ -40,6 +42,8 @@ export interface NearestRoadEdge {
 export class RoadNetworkBuilder {
   private readonly nodes = new Map<string, RoadNode>();
   private readonly edges = new Map<string, RoadEdge>();
+  private segmentIndex = new SpatialSegmentIndex<string>();
+  private indexDirty = true;
 
   constructor(network?: RoadNetwork) {
     for (const node of network?.nodes ?? []) {
@@ -65,6 +69,199 @@ export class RoadNetworkBuilder {
 
   getEdge(id: string): RoadEdge | undefined {
     return this.edges.get(id);
+  }
+
+  insertPolyline(
+    rawPoints: readonly Point[],
+    input: Omit<AddRoadEdgeInput, 'fromNodeId' | 'toNodeId' | 'points'>,
+    acceptsGeometry?: (points: readonly Point[]) => boolean,
+  ): RoadEdge[] {
+    const accepted: RoadEdge[] = [];
+    let alignedPoints = rawPoints;
+    if (rawPoints.length === 2) {
+      const a = rawPoints[0],
+        b = rawPoints[1],
+        angle = Math.atan2(b.y - a.y, b.x - a.x);
+      let aligned: Point[] | null = null;
+      for (const edge of this.edges.values())
+        for (let i = 1; i < edge.points.length; i++) {
+          const c = edge.points[i - 1],
+            d = edge.points[i],
+            dx = d.x - c.x,
+            dy = d.y - c.y,
+            lengthSquared = dx * dx + dy * dy;
+          if (lengthSquared < 1) continue;
+          if (Math.abs(Math.sin(angle - Math.atan2(dy, dx))) > Math.sin(Math.PI / 18)) continue;
+          const project = (p: Point) => {
+            const t = ((p.x - c.x) * dx + (p.y - c.y) * dy) / lengthSquared;
+            return { x: c.x + dx * t, y: c.y + dy * t, t };
+          };
+          const first = project(a),
+            last = project(b);
+          const overlap =
+            Math.min(1, Math.max(first.t, last.t)) - Math.max(0, Math.min(first.t, last.t));
+          if (
+            overlap <= 0 ||
+            distance(first, a) > (edge.width + input.width) / 2 ||
+            distance(last, b) > (edge.width + input.width) / 2
+          )
+            continue;
+          aligned = [
+            { x: first.x, y: first.y },
+            { x: last.x, y: last.y },
+          ];
+          break;
+        }
+      if (aligned) {
+        if (acceptsGeometry && !acceptsGeometry(aligned)) return [];
+        alignedPoints = aligned;
+      }
+    }
+    const points = this.withBridgeEndpoints(alignedPoints, input.bridges);
+    for (const endpointIndex of [0, points.length - 1]) {
+      const nearest = points[endpointIndex] ? this.findNearestEdge(points[endpointIndex]) : null;
+      if (nearest && nearest.distance <= 6) {
+        points[endpointIndex] = nearest.point;
+      }
+    }
+    if (acceptsGeometry && !acceptsGeometry(points)) {
+      points.splice(0, points.length, ...this.withBridgeEndpoints(rawPoints, input.bridges));
+      if (!acceptsGeometry(points)) return [];
+    }
+    // Reject nearly parallel crossings before changing any existing topology.
+    for (let i = 1; i < points.length; i++)
+      for (const segment of this.index().query(points[i - 1], points[i])) {
+        const hit = segmentIntersection(points[i - 1], points[i], segment.start, segment.end);
+        if (!hit) continue;
+        const residual = [
+          distance(hit.point, segment.start),
+          distance(hit.point, segment.end),
+          distance(hit.point, points[i - 1]),
+          distance(hit.point, points[i]),
+        ].some((length) => length > 0.01 && length < 2);
+        if (residual) return [];
+        const angle =
+          Math.atan2(points[i].y - points[i - 1].y, points[i].x - points[i - 1].x) -
+          Math.atan2(segment.end.y - segment.start.y, segment.end.x - segment.start.x);
+        if (Math.abs(Math.sin(angle)) < Math.sin(Math.PI / 18)) {
+          // A shallow bend continues through a shared endpoint. An acute fork doubles back.
+          const farEnd = (a: Point, b: Point) => {
+            if (distance(hit.point, a) <= 0.01) return b;
+            if (distance(hit.point, b) <= 0.01) return a;
+            return null;
+          };
+          const a = farEnd(points[i - 1], points[i]);
+          const b = farEnd(segment.start, segment.end);
+          if (
+            !a ||
+            !b ||
+            (a.x - hit.point.x) * (b.x - hit.point.x) + (a.y - hit.point.y) * (b.y - hit.point.y) >=
+              0
+          )
+            return [];
+        }
+      }
+    for (let segment = 0; segment < points.length - 1; segment++) {
+      const start = points[segment];
+      const end = points[segment + 1];
+      if (distance(start, end) < 0.01) continue;
+      const cuts: Point[] = [start, end];
+      for (const record of this.index().query(start, end)) {
+        const a = record.start;
+        const b = record.end;
+        const hit = segmentIntersection(start, end, a, b);
+        if (hit) cuts.push(hit.point);
+        if (segmentsCollinearOverlap(start, end, a, b)) {
+          for (const point of [a, b]) {
+            if (distanceToSegment(point, start, end) < 0.01) cuts.push(point);
+          }
+        }
+      }
+      const ordered = cuts
+        .sort((a, b) => distance(start, a) - distance(start, b))
+        .filter((point, index, array) => index === 0 || distance(point, array[index - 1]) > 0.01);
+      for (const point of ordered) {
+        const candidates = [
+          ...new Set(
+            this.index()
+              .query(point, point)
+              .map((record) => record.value),
+          ),
+        ];
+        for (const edgeId of candidates) {
+          const edge = this.edges.get(edgeId);
+          if (
+            edge &&
+            edge.points
+              .slice(0, -1)
+              .some((a, index) => distanceToSegment(point, a, edge.points[index + 1]) < 0.01)
+          ) {
+            this.splitEdge(edge.id, point, 'junction', `${input.idHint}-join`);
+          }
+        }
+      }
+      for (let index = 0; index < ordered.length - 1; index++) {
+        const kind = (p: Point): RoadNodeKind =>
+          (input.bridges ?? []).some((bridge) =>
+            [-1, 1].some(
+              (side) =>
+                distance(p, {
+                  x: bridge.position.x + ((Math.cos(bridge.angle) * bridge.width) / 2) * side,
+                  y: bridge.position.y + ((Math.sin(bridge.angle) * bridge.width) / 2) * side,
+                }) < 0.01,
+            ),
+          )
+            ? 'bridge-endpoint'
+            : 'endpoint';
+        const from = this.addNode(
+          ordered[index],
+          kind(ordered[index]),
+          `shared-${this.coordinateKey(ordered[index])}`,
+          input.districtId,
+        );
+        const to = this.addNode(
+          ordered[index + 1],
+          kind(ordered[index + 1]),
+          `shared-${this.coordinateKey(ordered[index + 1])}`,
+          input.districtId,
+        );
+        // Splitting rounds and merges endpoints. Compare the actual geometry that addEdge stores.
+        const a = from.position;
+        const b = to.position;
+        const midpoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const existing = this.findNearestEdge(midpoint);
+        if (
+          existing &&
+          existing.distance < 0.01 &&
+          existing.edge.points.some(
+            (p, i) => i > 0 && segmentsCollinearOverlap(a, b, existing.edge.points[i - 1], p),
+          )
+        ) {
+          const priority = {
+            path: 0,
+            aisle: 1,
+            'service-road': 1,
+            street: 2,
+            secondary: 3,
+            main: 4,
+          };
+          if (priority[input.roadClass] > priority[existing.edge.roadClass]) {
+            existing.edge.roadClass = input.roadClass;
+            existing.edge.width = Math.max(existing.edge.width, input.width);
+          }
+          continue;
+        }
+        const edge = this.addEdge({
+          ...input,
+          idHint: `${input.idHint}-${this.coordinateKey(a)}-${this.coordinateKey(b)}`,
+          fromNodeId: from.id,
+          toNodeId: to.id,
+          bridges: this.bridgesOnPolyline(input.bridges, [a, b]),
+        });
+        if (edge) accepted.push(edge);
+      }
+    }
+    return accepted;
   }
 
   addNode(
@@ -134,14 +331,17 @@ export class RoadNetworkBuilder {
         : {}),
     };
     this.edges.set(id, edge);
+    this.indexDirty = true;
     return edge;
   }
 
   removeEdge(edgeId: string): void {
     this.edges.delete(edgeId);
+    this.indexDirty = true;
   }
 
   removeNode(nodeId: string): void {
+    this.indexDirty = true;
     this.nodes.delete(nodeId);
 
     for (const edge of this.edges.values()) {
@@ -152,6 +352,7 @@ export class RoadNetworkBuilder {
   }
 
   mergeNodes(targetNodeId: string, sourceNodeId: string): RoadNode | null {
+    this.indexDirty = true;
     const target = this.nodes.get(targetNodeId);
     const source = this.nodes.get(sourceNodeId);
 
@@ -347,6 +548,48 @@ export class RoadNetworkBuilder {
     return { nodes, edges };
   }
 
+  private withBridgeEndpoints(
+    points: readonly Point[],
+    bridges: readonly RoadBridge[] = [],
+  ): Point[] {
+    const result: Point[] = [];
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1],
+        b = points[i];
+      if (!result.length) result.push(clonePoint(a));
+      const supports = bridges
+        .flatMap((bridge) =>
+          [-1, 1].map((side) => ({
+            x: bridge.position.x + ((Math.cos(bridge.angle) * bridge.width) / 2) * side,
+            y: bridge.position.y + ((Math.sin(bridge.angle) * bridge.width) / 2) * side,
+          })),
+        )
+        .filter(
+          (p) =>
+            distanceToSegment(p, a, b) < 0.01 && distance(p, a) > 0.01 && distance(p, b) > 0.01,
+        )
+        .sort((p, q) => distance(a, p) - distance(a, q));
+      result.push(...supports, clonePoint(b));
+    }
+    return result;
+  }
+
+  private index(): SpatialSegmentIndex<string> {
+    if (this.indexDirty) {
+      this.segmentIndex = new SpatialSegmentIndex<string>();
+      for (const edge of this.edges.values())
+        for (let i = 1; i < edge.points.length; i++) {
+          this.segmentIndex.insert({
+            start: edge.points[i - 1],
+            end: edge.points[i],
+            value: edge.id,
+          });
+        }
+      this.indexDirty = false;
+    }
+    return this.segmentIndex;
+  }
+
   private cloneEdge(edge: RoadEdge): RoadEdge {
     return {
       ...edge,
@@ -368,11 +611,18 @@ export class RoadNetworkBuilder {
     points: readonly Point[],
   ): RoadBridge[] {
     return (bridges ?? []).filter((bridge) =>
-      points
-        .slice(0, -1)
-        .some(
-          (start, index) => distanceToSegment(bridge.position, start, points[index + 1]) <= 0.01,
-        ),
+      points.slice(0, -1).some((start, index) =>
+        sampleSegment(start, points[index + 1], 3).some((p) => {
+          const dx = p.x - bridge.position.x,
+            dy = p.y - bridge.position.y;
+          return (
+            Math.abs(dx * Math.cos(bridge.angle) + dy * Math.sin(bridge.angle)) <
+              bridge.width / 2 - 0.01 &&
+            Math.abs(-dx * Math.sin(bridge.angle) + dy * Math.cos(bridge.angle)) <=
+              bridge.height / 2
+          );
+        }),
+      ),
     );
   }
 

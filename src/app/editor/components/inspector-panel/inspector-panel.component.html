@@ -12,7 +12,165 @@
       }
     </dl>
   } @else {
-    <p class="empty-state">Usa Seleccionar y haz click sobre un rio, carretera o zona.</p>
+    <p class="empty-state">Vuelve al boceto y usa Seleccionar sobre un río, carretera o zona.</p>
+  }
+
+  @if (selectedRoad(); as road) {
+    <div class="controls">
+      <label for="selected-road-type">Jerarquía de carretera</label>
+      <select
+        id="selected-road-type"
+        [value]="road.roadType"
+        (change)="changeRoadType($any($event.target).value)"
+      >
+        <option value="main">Principal</option>
+        <option value="secondary">Secundaria</option>
+        <option value="path">Sendero</option>
+      </select>
+      <p class="help">El trazo orienta el recorrido que construirá el motor.</p>
+    </div>
+  }
+
+  @if (selectedZone(); as zone) {
+    <div class="controls">
+      <p class="help">
+        Esta zona indica dónde quieres este uso. Su contorno orienta la generación.
+      </p>
+      @if (zone.zoneType === 'village') {
+        <label for="demand-mode">Demanda residencial</label>
+        <select
+          id="demand-mode"
+          [value]="zone.residential?.demandMode ?? 'density'"
+          (change)="changeDemandMode($any($event.target).value)"
+        >
+          <option value="density">Densidad</option>
+          <option value="inhabitants">Habitantes aproximados</option>
+        </select>
+        @if (zone.residential?.demandMode === 'inhabitants') {
+          <label for="population-target">Objetivo de habitantes</label>
+          <input
+            id="population-target"
+            type="number"
+            min="0"
+            step="1"
+            [value]="zone.residential?.populationTarget ?? 0"
+            (change)="changePopulation($any($event.target).value)"
+          />
+          <p class="help">
+            El motor organiza viviendas según este objetivo y el espacio disponible.
+          </p>
+        } @else {
+          <label for="zone-density">Densidad deseada (0–1)</label>
+          <input
+            id="zone-density"
+            type="number"
+            min="0"
+            max="1"
+            step="0.05"
+            [value]="zone.density"
+            (change)="changeDensity($any($event.target).value)"
+          />
+          <p class="help">
+            Más densidad solicita más viviendas; los habitantes se estiman después.
+          </p>
+        }
+        <label for="settlement-morphology">Organización medieval</label>
+        <select
+          id="settlement-morphology"
+          [value]="zone.residential?.morphology ?? 'auto'"
+          (change)="changeMorphology($any($event.target).value)"
+        >
+          <option value="auto">Automática</option>
+          <option value="village">Aldea</option>
+          <option value="city">Ciudad</option>
+        </select>
+      } @else {
+        <label for="zone-density">Densidad deseada (0–1)</label>
+        <input
+          id="zone-density"
+          type="number"
+          min="0"
+          max="1"
+          step="0.05"
+          [value]="zone.density"
+          (change)="changeDensity($any($event.target).value)"
+        />
+      }
+    </div>
+  }
+
+  @if (controlError()) {
+    <p class="notice" role="alert">{{ controlError() }}</p>
+  }
+  @if (state.demandConversionNotice()) {
+    <p class="notice" role="status">{{ state.demandConversionNotice() }}</p>
+  }
+  @if (state.generationStale()) {
+    <p class="notice" role="status">
+      El resultado necesita regenerarse para obtener métricas acordes al boceto actual.
+    </p>
+  }
+  @if (state.generationSummary(); as summary) {
+    <section class="generation-summary" aria-label="Resultado de generación">
+      <h3>Resultado</h3>
+      @if (summary.budgetLimited) {
+        <p class="notice">
+          Se alcanzó el límite de cálculo. El resultado puede estar incompleto aunque quede espacio.
+        </p>
+      }
+      @for (warning of summary.warnings; track $index) {
+        <p class="notice">{{ warning }}</p>
+      }
+      @for (zone of summary.zones; track zone.zoneId) {
+        <article class="zone-result">
+          <h4>
+            {{ zoneTitle(zone.zoneType) }} {{ $index + 1 }}
+            @if (zone.morphology) {
+              · {{ zone.morphology === 'city' ? 'Ciudad' : 'Aldea' }}
+            }
+          </h4>
+          <dl class="details">
+            <div>
+              <dt>Ocupación construida</dt>
+              <dd>{{ occupancy(zone.occupiedArea, zone.usableArea) }}</dd>
+            </div>
+            <div>
+              <dt>Superficie útil</dt>
+              <dd>{{ formatNumber(zone.usableArea) }} unidades²</dd>
+            </div>
+            @if (zone.zoneType === 'village') {
+              <div>
+                <dt>Habitantes solicitados / atendidos</dt>
+                <dd>
+                  {{ formatNumber(zone.requestedPopulation) }} /
+                  {{ formatNumber(zone.fulfilledPopulation) }}
+                </dd>
+              </div>
+              <div>
+                <dt>Capacidad residencial construida</dt>
+                <dd>{{ formatNumber(zone.capacity) }} habitantes estimados</dd>
+              </div>
+              <div>
+                <dt>Viviendas</dt>
+                <dd>{{ zone.buildingCount }}</dd>
+              </div>
+            } @else {
+              <div>
+                <dt>Elementos colocados</dt>
+                <dd>{{ zone.buildingCount }}</dd>
+              </div>
+            }
+          </dl>
+          @for (warning of zone.warnings; track $index) {
+            <p class="notice">{{ warning }}</p>
+          }
+        </article>
+      }
+    </section>
+  } @else if (state.hasGeneration() && !state.generationStale()) {
+    <p class="help">
+      Resultado guardado. Regenera para calcular ocupación y capacidad con este motor.
+    </p>
   }
 
   <div class="summary">
